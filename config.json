@@ -1,0 +1,5 @@
+{
+  "default_city": "Seoul",
+  "alert_threshold": 100,
+  "interval": 30
+}

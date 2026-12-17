@@ -1,0 +1,5 @@
+requests>=2.31.0
+matplotlib>=3.8.0
+colorama>=0.4.6
+flask>=3.0.0
+pytest>=8.0.0
