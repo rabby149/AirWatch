@@ -20,6 +20,9 @@
         <p class="subtitle" data-i18n="subtitle">Simple, everyday air quality check for your city</p>
       </div>
       <div class="header-actions">
+        <button type="button" id="themeToggle" class="theme-toggle" aria-label="Switch theme" title="Switch theme">
+          <span id="themeIcon" aria-hidden="true">🌙</span>
+        </button>
         <div class="language-control">
           <label for="languageSelect" data-i18n="language">Language</label>
           <select id="languageSelect" aria-label="Language">
@@ -167,7 +170,7 @@
           </div>
 
           <div class="metrics-row">
-            <div class="metric">
+            <div class="metric aqi-metric">
               <div class="metric-head">
                 <span class="metric-label" data-i18n="aqi">US AQI</span>
                 <button
@@ -177,7 +180,12 @@
                   data-tip="Air Quality Index (0–500): a simple score for how clean the air is. Lower is better."
                 >i</button>
               </div>
-              <span class="metric-value" id="aqiValue">{{ card.aqi }}</span>
+              <div class="aqi-ring" id="aqiRing" style="--aqi-progress: 17%;">
+                <div class="aqi-ring-inner">
+                  <span class="metric-value" id="aqiValue">{{ card.aqi }}</span>
+                  <span class="aqi-ring-label">AQI</span>
+                </div>
+              </div>
               <span class="metric-helper">0–500 score • lower is cleaner</span>
             </div>
 
@@ -336,6 +344,7 @@
   <script>
     const LANGUAGE_KEY = "airwatch_language";
     const FAVORITES_KEY = "airwatch_favorites";
+    const THEME_KEY = "airwatch_theme";
     const autoToggle = document.getElementById("autoWatchToggle");
     const watchSeconds = document.getElementById("watchSeconds");
     const watchStatus = document.getElementById("watchStatus");
@@ -346,6 +355,8 @@
     const favoritesRow = document.getElementById("favoritesRow");
     const favoriteChips = document.getElementById("favoriteChips");
     const languageSelect = document.getElementById("languageSelect");
+    const themeToggle = document.getElementById("themeToggle");
+    const themeIcon = document.getElementById("themeIcon");
 
     const translations = {
       en: { subtitle:"Simple, everyday air quality check for your city", language:"Language", city_question:"Which city are you checking?", chart_history:"Chart history", alert_above:"Warn me when AQI is above", check_air:"Check Air Quality", saved_cities:"⭐ Saved cities:", popular_cities:"Popular cities:", offline_fallback:"Offline fallback:", old_saved:"Showing OLD SAVED DATA", recorded_at:"recorded at", air_warning:"Air Quality Warning:", updated:"Updated:", save_city:"☆ Save city", saved:"★ Saved", aqi:"US AQI", best_time_title:"Best time to go outside today:", hourly_unavailable:"Hourly comparison is unavailable while offline.", what_means:"What this means for you", guidance_subtitle:"Simple everyday tips based on today's air quality:", trend:"Recent Air Quality Trend", download_png:"Download PNG", why_use:"Why use airwatch?", benefit_exercise:"Know if it's safe to exercise", benefit_exercise_text:"Check at a glance whether a run or walk outside is healthy or better moved indoors.", benefit_protect:"Protect kids and sensitive people", benefit_protect_text:"Get clear advice for children, older adults, and anyone with asthma or allergies.", benefit_plan:"Plan your day", benefit_plan_text:"Spot the cleanest hour of the day and watch pollution trends before heading out.", recent_readings:"Recent Saved Readings", auto_refresh:"Auto-refresh every", off:"Off", last_hours:"Last {n} hours" },
@@ -568,6 +579,23 @@
       }
     }
 
+    function updateAqiRing(value) {
+      const aqiRing = document.getElementById("aqiRing");
+      if (!aqiRing) return;
+      const numeric = Math.max(0, Math.min(500, Number(value) || 0));
+      aqiRing.style.setProperty("--aqi-progress", `${(numeric / 500) * 100}%`);
+      const color = numeric <= 50 ? "#22c55e" : numeric <= 100 ? "#eab308" : numeric <= 150 ? "#f97316" : numeric <= 200 ? "#ef4444" : numeric <= 300 ? "#a855f7" : "#7f1d1d";
+      aqiRing.style.setProperty("--ring-color", color);
+    }
+
+    function applyTheme(theme) {
+      const dark = theme === "dark";
+      document.body.classList.toggle("dark-theme", dark);
+      if (themeIcon) themeIcon.textContent = dark ? "☀️" : "🌙";
+      if (themeToggle) themeToggle.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+      try { localStorage.setItem(THEME_KEY, theme); } catch (_err) {}
+    }
+
     async function pollAirQuality() {
       const city = cityInput.value.trim();
       if (!city) return;
@@ -600,7 +628,10 @@
         const readingTime = document.getElementById("readingTime");
         if (readingTime) readingTime.textContent = data.friendly_time || data.timestamp;
         const aqiValue = document.getElementById("aqiValue");
-        if (aqiValue) aqiValue.textContent = data.aqi;
+        if (aqiValue) {
+          aqiValue.textContent = data.aqi;
+          updateAqiRing(data.aqi);
+        }
         const pm25Value = document.getElementById("pm25Value");
         if (pm25Value) pm25Value.textContent = data.pm2_5;
         const pm10Value = document.getElementById("pm10Value");
@@ -677,6 +708,32 @@
     applyLanguage(savedLanguage);
     applyCityTheme(currentCityName());
     renderFavoriteChips();
+
+    (function initializeTheme() {
+      const savedTheme = (() => {
+        try { return localStorage.getItem("airwatch_theme"); } catch (_err) { return null; }
+      })();
+      const isDark = savedTheme === "dark";
+      if (isDark) {
+        document.body.dataset.theme = "dark";
+        themeIcon.textContent = "☀️";
+      } else {
+        document.body.dataset.theme = "light";
+        themeIcon.textContent = "🌙";
+      }
+    })();
+
+    if (themeToggle) {
+      themeToggle.addEventListener("click", () => {
+        const nextTheme = document.body.classList.contains("dark-theme") ? "light" : "dark";
+        applyTheme(nextTheme);
+      });
+    }
+
+    let savedTheme = "light";
+    try { savedTheme = localStorage.getItem(THEME_KEY) || "light"; } catch (_err) {}
+    applyTheme(savedTheme);
+    updateAqiRing(document.getElementById("aqiValue")?.textContent || 0);
   </script>
 </body>
 </html>
