@@ -1,0 +1,15 @@
+# Virtual environment
+venv/
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Generated outputs and local data
+*.png
+history.csv
+
+# Pytest cache
+.pytest_cache/

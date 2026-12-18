@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>airwatch — Air Quality Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="ambient-city" id="ambientCity" aria-hidden="true">
+    <span class="city-sun"></span>
+    <span class="city-cloud cloud-one"></span>
+    <span class="city-cloud cloud-two"></span>
+    <span class="city-haze"></span>
+  </div>
+  <div class="page">
+    <header class="header">
+      <div class="brand">
+        <h1>🌤️ <span data-i18n="brand">airwatch</span></h1>
+        <p class="subtitle" data-i18n="subtitle">Simple, everyday air quality check for your city</p>
+      </div>
+      <div class="header-actions">
+        <div class="language-control">
+          <label for="languageSelect" data-i18n="language">Language</label>
+          <select id="languageSelect" aria-label="Language">
+            <option value="en">English</option>
+            <option value="bn">বাংলা</option>
+            <option value="es">Español</option>
+            <option value="ar">العربية</option>
+            <option value="fr">Français</option>
+            <option value="de">Deutsch</option>
+            <option value="hi">हिन्दी</option>
+            <option value="zh">中文</option>
+            <option value="ja">日本語</option>
+            <option value="ko">한국어</option>
+            <option value="pt">Português</option>
+          </select>
+        </div>
+        <div class="watch-controls" aria-label="Auto-refresh settings">
+          <label class="toggle" for="autoWatchToggle">
+            <input type="checkbox" id="autoWatchToggle">
+            <span>Auto-refresh every</span>
+          </label>
+          <select id="watchSeconds" aria-label="Auto-refresh frequency">
+            <option value="30">30 sec</option>
+            <option value="60" selected>1 min</option>
+            <option value="300">5 min</option>
+          </select>
+          <span id="watchStatus" class="watch-status">Off</span>
+        </div>
+      </div>
+    </header>
+
+    <section class="search-panel card">
+      <form method="get" action="/" class="search-form" id="searchForm">
+        <div class="field city-field">
+          <label for="cityInput" data-i18n="city_question">Which city are you checking?</label>
+          <input
+            id="cityInput"
+            name="city"
+            type="text"
+            value="{{ city }}"
+            placeholder="Type a city (e.g. Seoul, Tokyo, London)"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="hoursSelect" data-i18n="chart_history">Chart history</label>
+          <select id="hoursSelect" name="hours">
+            {% for opt in [6, 12, 24, 48] %}
+              <option value="{{ opt }}" {% if hours == opt %}selected{% endif %}>
+                <span data-i18n-template="last_hours" data-hours="{{ opt }}">Last {{ opt }} hours</span>
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field alert-field">
+          <label for="alertInput" data-i18n="alert_above">Warn me when AQI is above</label>
+          <input
+            id="alertInput"
+            name="alert"
+            type="number"
+            min="0"
+            step="1"
+            value="{{ alert_threshold }}"
+          >
+        </div>
+
+        <button type="submit" class="btn-primary" data-i18n="check_air">Check Air Quality</button>
+      </form>
+
+      <div id="favoritesRow" class="quick-cities hidden">
+        <span class="chip-label" data-i18n="saved_cities">⭐ Saved cities:</span>
+        <div id="favoriteChips" class="chip-list"></div>
+      </div>
+
+      <div class="quick-cities">
+        <span class="chip-label" data-i18n="popular_cities">Popular cities:</span>
+        <div class="chip-list">
+          {% for preset in quick_cities %}
+            <a
+              href="/?city={{ preset | urlencode }}&hours={{ hours }}&alert={{ alert_threshold }}"
+              class="chip {% if preset.lower() == city.lower() %}chip-active{% endif %}"
+            >{{ preset }}</a>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <div id="offlineBanner" class="banner banner-warning {% if not is_cached %}hidden{% endif %}">
+      ⚠️ <strong data-i18n="offline_fallback">Offline fallback:</strong> <span data-i18n="old_saved">Showing OLD SAVED DATA</span> from
+      <code>history.csv</code>
+      {% if card %}(<span data-i18n="recorded_at">recorded at</span> <span id="cachedTime">{{ card.timestamp }}</span>){% endif %}.
+    </div>
+
+    <div
+      id="alertBanner"
+      class="banner banner-alert {% if not (card and card.alert_triggered) %}hidden{% endif %}"
+    >
+      🚨 <strong data-i18n="air_warning">Air Quality Warning:</strong>
+      <span id="alertText">
+        {% if card %}
+          {{ card.display_name }} AQI is {{ card.aqi }}, which is above your warning level of {{ alert_threshold }}!
+        {% endif %}
+      </span>
+    </div>
+
+    {% if error_message and not is_cached %}
+      <section class="banner banner-error">
+        ❌ {{ error_message }}
+      </section>
+    {% endif %}
+
+    {% if card %}
+      <section class="dashboard-grid">
+        <div
+          id="statusHero"
+          class="status-hero"
+          style="--band-color: {{ card.band_color }};"
+        >
+          <span id="heroEmoji" class="hero-emoji" aria-hidden="true">{{ card.emoji }}</span>
+          <div class="hero-copy">
+            <div class="hero-kicker">
+              <strong id="heroLevel">{{ card.level }}</strong>
+              <span class="hero-city" id="heroCity">in {{ card.display_name }}</span>
+            </div>
+            <p id="heroSentence" class="hero-sentence">{{ card.banner_text }}</p>
+          </div>
+        </div>
+
+        <article class="card summary-card">
+          <div class="summary-top">
+            <div>
+              <h2 id="cityTitle">{{ card.display_name }}</h2>
+              <p class="meta">
+                <span data-i18n="updated">Updated:</span> <span id="readingTime">{{ card.friendly_time }}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              id="saveFavoriteBtn"
+              class="btn-favorite"
+              data-city="{{ card.city }}"
+            ><span data-i18n="save_city">☆ Save city</span></button>
+          </div>
+
+          <div class="metrics-row">
+            <div class="metric">
+              <div class="metric-head">
+                <span class="metric-label" data-i18n="aqi">US AQI</span>
+                <button
+                  type="button"
+                  class="info-tip"
+                  aria-label="What is AQI?"
+                  data-tip="Air Quality Index (0–500): a simple score for how clean the air is. Lower is better."
+                >i</button>
+              </div>
+              <span class="metric-value" id="aqiValue">{{ card.aqi }}</span>
+              <span class="metric-helper">0–500 score • lower is cleaner</span>
+            </div>
+
+            <div class="metric">
+              <div class="metric-head">
+                <span class="metric-label">PM2.5</span>
+                <button
+                  type="button"
+                  class="info-tip"
+                  aria-label="What is PM2.5?"
+                  data-tip="Tiny dust and smoke particles small enough to breathe deep into your lungs."
+                >i</button>
+              </div>
+              <span class="metric-value">
+                <span id="pm25Value">{{ card.pm2_5 }}</span> <small>µg/m³</small>
+              </span>
+              <span class="metric-helper">Fine particles that reach deep into lungs</span>
+            </div>
+
+            <div class="metric">
+              <div class="metric-head">
+                <span class="metric-label">PM10</span>
+                <button
+                  type="button"
+                  class="info-tip"
+                  aria-label="What is PM10?"
+                  data-tip="Larger dust, pollen, and mold particles that can irritate your nose and throat."
+                >i</button>
+              </div>
+              <span class="metric-value">
+                <span id="pm10Value">{{ card.pm10 }}</span> <small>µg/m³</small>
+              </span>
+              <span class="metric-helper">Coarser dust &amp; pollen particles</span>
+            </div>
+          </div>
+
+          <div class="best-time-box" id="bestTimeBox">
+            <span class="best-time-icon" aria-hidden="true">🕒</span>
+            <div>
+              <strong data-i18n="best_time_title">Best time to go outside today:</strong>
+              <span id="bestTimeText">
+                {% if card.best_time %}
+                  {{ card.best_time.text }}
+                {% else %}
+                  <span data-i18n="hourly_unavailable">Hourly comparison is unavailable while offline.</span>
+                {% endif %}
+              </span>
+            </div>
+          </div>
+
+          <div class="legend-strip" aria-label="US AQI scale">
+            {% for band in bands %}
+              <span class="legend-item">
+                <i class="dot" style="background-color: {{ band.band_color }};"></i>
+                {{ band.name }} ({{ band.min_aqi }}–{{ band.max_aqi }})
+              </span>
+            {% endfor %}
+          </div>
+        </article>
+
+        <article class="card guidance-card">
+          <h3 data-i18n="what_means">What this means for you</h3>
+          <p class="guidance-subtitle" data-i18n="guidance_subtitle">Simple everyday tips based on today's air quality:</p>
+          <div class="guidance-grid" id="guidanceGrid">
+            {% for item in card.guidance %}
+              <div class="guidance-item">
+                <span class="guidance-status" aria-hidden="true">{{ item.status }}</span>
+                <div>
+                  <div class="guidance-activity">{{ item.activity }}</div>
+                  <div class="guidance-summary">{{ item.summary }}</div>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </article>
+
+        <article class="card chart-card">
+          <div class="chart-header">
+            <h3 id="chartHeading"><span data-i18n="trend">Recent Air Quality Trend</span> (<span data-i18n-template="last_hours" data-hours="{{ hours }}">Last {{ hours }}h</span>)</h3>
+            <a
+              id="downloadChartLink"
+              href="/chart.png?city={{ card.city | urlencode }}&hours={{ hours }}"
+              download="{{ card.city | lower }}_{{ hours }}h.png"
+              class="btn-secondary"
+              data-i18n="download_png"
+            >Download PNG</a>
+          </div>
+          <img
+            id="trendChart"
+            src="/chart.png?city={{ card.city | urlencode }}&hours={{ hours }}"
+            alt="Air quality trend chart for {{ card.display_name }}"
+            class="chart-img"
+          >
+        </article>
+      </section>
+    {% endif %}
+
+    <section class="card why-card">
+      <h3 data-i18n="why_use">Why use airwatch?</h3>
+      <div class="benefits-grid">
+        <div class="benefit-item">
+          <span class="benefit-icon" aria-hidden="true">🏃</span>
+          <h4 data-i18n="benefit_exercise">Know if it's safe to exercise</h4>
+          <p data-i18n="benefit_exercise_text">Check at a glance whether a run or walk outside is healthy or better moved indoors.</p>
+        </div>
+        <div class="benefit-item">
+          <span class="benefit-icon" aria-hidden="true">🧒</span>
+          <h4 data-i18n="benefit_protect">Protect kids and sensitive people</h4>
+          <p data-i18n="benefit_protect_text">Get clear advice for children, older adults, and anyone with asthma or allergies.</p>
+        </div>
+        <div class="benefit-item">
+          <span class="benefit-icon" aria-hidden="true">🗓️</span>
+          <h4 data-i18n="benefit_plan">Plan your day</h4>
+          <p data-i18n="benefit_plan_text">Spot the cleanest hour of the day and watch pollution trends before heading out.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card history-card">
+      <div class="chart-header">
+        <h3 data-i18n="recent_readings">Recent Saved Readings</h3>
+      </div>
+      {% if history_rows %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>City</th>
+                <th>US AQI</th>
+                <th>PM2.5 (µg/m³)</th>
+                <th>PM10 (µg/m³)</th>
+                <th>Level</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody">
+              {% for row in history_rows %}
+                <tr>
+                  <td>{{ row.timestamp }}</td>
+                  <td>{{ row.city }}</td>
+                  <td><strong>{{ "%.0f"|format(row.aqi) }}</strong></td>
+                  <td>{{ "%.1f"|format(row.pm2_5) }}</td>
+                  <td>{{ "%.1f"|format(row.pm10) }}</td>
+                  <td>{{ row.level }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="meta">No saved readings yet. Check a city above to record your first reading.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <script>
+    const LANGUAGE_KEY = "airwatch_language";
+    const FAVORITES_KEY = "airwatch_favorites";
+    const autoToggle = document.getElementById("autoWatchToggle");
+    const watchSeconds = document.getElementById("watchSeconds");
+    const watchStatus = document.getElementById("watchStatus");
+    const cityInput = document.getElementById("cityInput");
+    const hoursSelect = document.getElementById("hoursSelect");
+    const alertInput = document.getElementById("alertInput");
+    const saveFavoriteBtn = document.getElementById("saveFavoriteBtn");
+    const favoritesRow = document.getElementById("favoritesRow");
+    const favoriteChips = document.getElementById("favoriteChips");
+    const languageSelect = document.getElementById("languageSelect");
+
+    const translations = {
+      en: { subtitle:"Simple, everyday air quality check for your city", language:"Language", city_question:"Which city are you checking?", chart_history:"Chart history", alert_above:"Warn me when AQI is above", check_air:"Check Air Quality", saved_cities:"⭐ Saved cities:", popular_cities:"Popular cities:", offline_fallback:"Offline fallback:", old_saved:"Showing OLD SAVED DATA", recorded_at:"recorded at", air_warning:"Air Quality Warning:", updated:"Updated:", save_city:"☆ Save city", saved:"★ Saved", aqi:"US AQI", best_time_title:"Best time to go outside today:", hourly_unavailable:"Hourly comparison is unavailable while offline.", what_means:"What this means for you", guidance_subtitle:"Simple everyday tips based on today's air quality:", trend:"Recent Air Quality Trend", download_png:"Download PNG", why_use:"Why use airwatch?", benefit_exercise:"Know if it's safe to exercise", benefit_exercise_text:"Check at a glance whether a run or walk outside is healthy or better moved indoors.", benefit_protect:"Protect kids and sensitive people", benefit_protect_text:"Get clear advice for children, older adults, and anyone with asthma or allergies.", benefit_plan:"Plan your day", benefit_plan_text:"Spot the cleanest hour of the day and watch pollution trends before heading out.", recent_readings:"Recent Saved Readings", auto_refresh:"Auto-refresh every", off:"Off", last_hours:"Last {n} hours" },
+      bn: { subtitle:"আপনার শহরের দৈনন্দিন বাতাসের মান পরীক্ষা", language:"ভাষা", city_question:"কোন শহরের বাতাস পরীক্ষা করবেন?", chart_history:"গ্রাফের সময়কাল", alert_above:"AQI এ বেশি হলে সতর্ক করুন", check_air:"বাতাসের মান দেখুন", saved_cities:"⭐ সংরক্ষিত শহর:", popular_cities:"জনপ্রিয় শহর:", offline_fallback:"অফলাইন ফলব্যাক:", old_saved:"পুরোনো সংরক্ষিত তথ্য দেখানো হচ্ছে", recorded_at:"নথিভুক্ত সময়", air_warning:"বাতাসের মান সতর্কবার্তা:", updated:"আপডেট:", save_city:"☆ শহর সেভ করুন", saved:"★ সেভ করা", aqi:"US AQI", best_time_title:"আজ বাইরে যাওয়ার সেরা সময়:", hourly_unavailable:"অফলাইনে প্রতি ঘণ্টার তুলনা পাওয়া যাচ্ছে না।", what_means:"এটি কী বোঝায়", guidance_subtitle:"আজকের বাতাসের মান অনুযায়ী সহজ পরামর্শ:", trend:"সাম্প্রতিক বাতাসের প্রবণতা", download_png:"PNG ডাউনলোড", why_use:"কেন airwatch ব্যবহার করবেন?", benefit_exercise:"ব্যায়াম নিরাপদ কি না জানুন", benefit_exercise_text:"বাইরে দৌড় বা হাঁটা নিরাপদ কি না দ্রুত বুঝে নিন।", benefit_protect:"শিশু ও সংবেদনশীল মানুষের সুরক্ষা", benefit_protect_text:"শিশু, বৃদ্ধ ও অ্যাজমা রোগীদের জন্য পরিষ্কার পরামর্শ পান।", benefit_plan:"আপনার দিন পরিকল্পনা করুন", benefit_plan_text:"দিনের পরিচ্ছন্ন সময় খুঁজে বের করে বাইরে যান।", recent_readings:"সাম্প্রতিক সংরক্ষিত তথ্য", auto_refresh:"স্বয়ংক্রিয় রিফ্রেশ", off:"বন্ধ", last_hours:"গত {n} ঘণ্টা" },
+      es: { subtitle:"Consulta sencilla de la calidad del aire", language:"Idioma", city_question:"¿Qué ciudad estás comprobando?", chart_history:"Historial del gráfico", alert_above:"Avisarme si el AQI supera", check_air:"Comprobar calidad del aire", saved_cities:"⭐ Ciudades guardadas:", popular_cities:"Ciudades populares:", offline_fallback:"Modo sin conexión:", old_saved:"MOSTRANDO DATOS GUARDADOS", recorded_at:"registrado", air_warning:"Aviso de calidad del aire:", updated:"Actualizado:", save_city:"☆ Guardar ciudad", saved:"★ Guardada", aqi:"AQI US", best_time_title:"Mejor hora para salir hoy:", hourly_unavailable:"La comparación por hora no está disponible sin conexión.", what_means:"Qué significa para ti", guidance_subtitle:"Consejos sencillos según la calidad del aire:", trend:"Tendencia reciente del aire", download_png:"Descargar PNG", why_use:"¿Por qué usar airwatch?", benefit_exercise:"Saber si es seguro hacer ejercicio", benefit_exercise_text:"Comprueba si correr o caminar al aire libre es seguro.", benefit_protect:"Proteger a niños y personas sensibles", benefit_protect_text:"Consejos claros para niños, mayores y personas con asma.", benefit_plan:"Planifica tu día", benefit_plan_text:"Encuentra la hora más limpia y consulta las tendencias.", recent_readings:"Lecturas guardadas recientes", auto_refresh:"Actualizar cada", off:"Desactivado", last_hours:"Últimas {n} horas" },
+      ar: { subtitle:"فحص بسيط لجودة الهواء في مدينتك", language:"اللغة", city_question:"أي مدينة تريد فحصها؟", chart_history:"سجل الرسم البياني", alert_above:"نبهني إذا تجاوز مؤشر AQI", check_air:"تحقق من جودة الهواء", saved_cities:"⭐ المدن المحفوظة:", popular_cities:"مدن شائعة:", offline_fallback:"الوضع غير المتصل:", old_saved:"عرض بيانات محفوظة قديمة", recorded_at:"سُجلت في", air_warning:"تحذير جودة الهواء:", updated:"آخر تحديث:", save_city:"☆ حفظ المدينة", saved:"★ محفوظة", aqi:"مؤشر AQI الأمريكي", best_time_title:"أفضل وقت للخروج اليوم:", hourly_unavailable:"المقارنة بالساعة غير متاحة دون اتصال.", what_means:"ماذا يعني ذلك لك", guidance_subtitle:"نصائح بسيطة حسب جودة الهواء اليوم:", trend:"الاتجاه الأخير لجودة الهواء", download_png:"تنزيل PNG", why_use:"لماذا تستخدم airwatch؟", benefit_exercise:"اعرف هل التمرين آمن", benefit_exercise_text:"تحقق بسرعة من سلامة الجري أو المشي في الخارج.", benefit_protect:"حماية الأطفال والأشخاص الحساسين", benefit_protect_text:"احصل على نصائح واضحة للأطفال وكبار السن ومرضى الربو.", benefit_plan:"خطط ليومك", benefit_plan_text:"اعثر على أنقى ساعة اليوم واتبع اتجاه التلوث.", recent_readings:"قراءات محفوظة حديثًا", auto_refresh:"تحديث تلقائي كل", off:"متوقف", last_hours:"آخر {n} ساعات" },
+      fr: { subtitle:"Un contrôle simple de la qualité de l'air", language:"Langue", city_question:"Quelle ville souhaitez-vous vérifier ?", chart_history:"Historique", alert_above:"M'avertir si l'AQI dépasse", check_air:"Vérifier la qualité", saved_cities:"⭐ Villes enregistrées:", popular_cities:"Villes populaires:", offline_fallback:"Mode hors ligne:", old_saved:"AFFICHAGE DE DONNÉES ENREGISTRÉES", recorded_at:"enregistré à", air_warning:"Alerte qualité de l'air:", updated:"Mis à jour:", save_city:"☆ Enregistrer", saved:"★ Enregistrée", aqi:"AQI US", best_time_title:"Meilleur moment pour sortir aujourd'hui:", hourly_unavailable:"Comparaison horaire indisponible hors ligne.", what_means:"Ce que cela signifie", guidance_subtitle:"Conseils simples selon la qualité de l'air:", trend:"Tendances récentes", download_png:"Télécharger PNG", why_use:"Pourquoi airwatch ?", benefit_exercise:"Savoir si faire du sport est sûr", benefit_exercise_text:"Vérifiez si courir ou marcher dehors est conseillé.", benefit_protect:"Protéger les enfants et les personnes sensibles", benefit_protect_text:"Conseils pour les enfants, les seniors et les asthmatiques.", benefit_plan:"Planifiez votre journée", benefit_plan_text:"Repérez l'heure la plus saine et suivez la pollution.", recent_readings:"Relevés récents enregistrés", auto_refresh:"Actualiser toutes les", off:"Arrêt", last_hours:"Dernières {n} heures" },
+      de: { subtitle:"Einfache Prüfung der Luftqualität", language:"Sprache", city_question:"Welche Stadt möchten Sie prüfen?", chart_history:"Diagrammverlauf", alert_above:"Warnen, wenn AQI über", check_air:"Luftqualität prüfen", saved_cities:"⭐ Gespeicherte Städte:", popular_cities:"Beliebte Städte:", offline_fallback:"Offline-Modus:", old_saved:"GESPEICHERTE DATEN WERDEN ANGEZEIGT", recorded_at:"aufgezeichnet am", air_warning:"Luftqualitätswarnung:", updated:"Aktualisiert:", save_city:"☆ Stadt speichern", saved:"★ Gespeichert", aqi:"US AQI", best_time_title:"Beste Zeit für draußen heute:", hourly_unavailable:"Stundenvergleich offline nicht verfügbar.", what_means:"Was das für Sie bedeutet", guidance_subtitle:"Einfacher Rat zur heutigen Luftqualität:", trend:"Aktueller Luftqualitätsverlauf", download_png:"PNG herunterladen", why_use:"Warum airwatch?", benefit_exercise:"Sicher Sport treiben", benefit_exercise_text:"Prüfen Sie, ob Laufen oder Spaziergänge draußen gesund sind.", benefit_protect:"Kinder und empfindliche Menschen schützen", benefit_protect_text:"Klare Hinweise für Kinder, Senioren und Asthmatiker.", benefit_plan:"Ihren Tag planen", benefit_plan_text:"Finden Sie die sauberste Stunde und verfolgen Sie Trends.", recent_readings:"Kürzlich gespeicherte Messungen", auto_refresh:"Automatisch alle", off:"Aus", last_hours:"Letzte {n} Stunden" },
+      hi: { subtitle:"अपने शहर की रोज़ाना वायु गुणवत्ता जाँच", language:"भाषा", city_question:"कौन सा शहर देखना है?", chart_history:"ग्राफ इतिहास", alert_above:"AQI इससे अधिक हो तो चेतावनी", check_air:"वायु गुणवत्ता जाँचें", saved_cities:"⭐ सहेजे शहर:", popular_cities:"लोकप्रिय शहर:", offline_fallback:"ऑफ़लाइन डेटा:", old_saved:"पुराना सहेजा डेटा दिखाया जा रहा है", recorded_at:"रिकॉर्ड समय", air_warning:"वायु गुणवत्ता चेतावनी:", updated:"अपडेट:", save_city:"☆ शहर सहेजें", saved:"★ सहेजा", aqi:"US AQI", best_time_title:"आज बाहर जाने का सबसे अच्छा समय:", hourly_unavailable:"ऑफ़लाइन होने पर प्रति घंटा तुलना उपलब्ध नहीं है।", what_means:"इसका आपके लिए क्या मतलब है", guidance_subtitle:"आज की वायु गुणवत्ता पर आसान सलाह:", trend:"हाल की वायु गुणवत्ता प्रवृत्ति", download_png:"PNG डाउनलोड करें", why_use:"airwatch क्यों?", benefit_exercise:"व्यायाम सुरक्षित है या नहीं जानें", benefit_exercise_text:"जाँचें कि दौड़ना या टहलना बाहर सुरक्षित है या नहीं।", benefit_protect:"बच्चों और संवेदनशील लोगों की सुरक्षा", benefit_protect_text:"बच्चों, बुज़ुर्गों और अस्थमा रोगियों के लिए सलाह।", benefit_plan:"अपना दिन योजना करें", benefit_plan_text:"सबसे साफ़ घंटे का पता लगाएँ और प्रदूषण देखें।", recent_readings:"हाल की सहेजी गई रीडिंग", auto_refresh:"हर अंतराल पर अपडेट", off:"बंद", last_hours:"पिछले {n} घंटे" },
+      zh: { subtitle:"轻松查看所在城市的空气质量", language:"语言", city_question:"要查看哪个城市？", chart_history:"图表时间范围", alert_above:"AQI 高于此值时提醒", check_air:"查看空气质量", saved_cities:"⭐ 已保存城市：", popular_cities:"热门城市：", offline_fallback:"离线备用数据：", old_saved:"正在显示旧的保存数据", recorded_at:"记录于", air_warning:"空气质量警告：", updated:"更新时间：", save_city:"☆ 保存城市", saved:"★ 已保存", aqi:"美国 AQI", best_time_title:"今天外出的最佳时间：", hourly_unavailable:"离线时无法进行每小时比较。", what_means:"这对您意味着什么", guidance_subtitle:"根据今日空气质量提供的简单建议：", trend:"近期空气质量趋势", download_png:"下载 PNG", why_use:"为什么使用 airwatch？", benefit_exercise:"了解运动是否安全", benefit_exercise_text:"快速判断户外跑步或散步是否健康。", benefit_protect:"保护儿童和敏感人群", benefit_protect_text:"为儿童、老人及哮喘患者提供明确建议。", benefit_plan:"规划您的一天", benefit_plan_text:"找到空气最好的时段并查看污染趋势。", recent_readings:"最近保存的读数", auto_refresh:"自动刷新间隔", off:"关闭", last_hours:"最近 {n} 小时" },
+      ja: { subtitle:"あなたの街の空気質を簡単に確認", language:"言語", city_question:"どの都市を確認しますか？", chart_history:"グラフ期間", alert_above:"AQIが次の値を超えたら通知", check_air:"空気質を確認", saved_cities:"⭐ 保存した都市：", popular_cities:"人気の都市：", offline_fallback:"オフライン表示：", old_saved:"保存済みの古いデータを表示中", recorded_at:"記録日時", air_warning:"空気質警告：", updated:"更新：", save_city:"☆ 都市を保存", saved:"★ 保存済み", aqi:"米国AQI", best_time_title:"今日、外出する最適な時間：", hourly_unavailable:"オフラインでは時間別比較を利用できません。", what_means:"あなたへの影響", guidance_subtitle:"今日の空気質に基づく簡単なアドバイス：", trend:"最近の空気質トレンド", download_png:"PNGをダウンロード", why_use:"airwatchを使う理由", benefit_exercise:"運動が安全か確認", benefit_exercise_text:"屋外でのランニングや散歩が安全か確認できます。", benefit_protect:"子供と敏感な人を守る", benefit_protect_text:"子供、高齢者、喘息患者向けの明確な助言。", benefit_plan:"一日の計画", benefit_plan_text:"空気が最もきれいな時間と汚染傾向を確認。", recent_readings:"最近保存された測定値", auto_refresh:"自動更新間隔", off:"オフ", last_hours:"過去{n}時間" },
+      ko: { subtitle:"내 도시의 일일 대기질 확인", language:"언어", city_question:"어느 도시의 대기질을 확인할까요?", chart_history:"차트 기간", alert_above:"AQI가 다음 값보다 높으면 알림", check_air:"대기질 확인", saved_cities:"⭐ 저장한 도시:", popular_cities:"인기 도시:", offline_fallback:"오프라인 데이터:", old_saved:"저장된 이전 데이터를 표시합니다", recorded_at:"기록 시간", air_warning:"대기질 경고:", updated:"업데이트:", save_city:"☆ 도시 저장", saved:"★ 저장됨", aqi:"미국 AQI", best_time_title:"오늘 외출하기 좋은 시간:", hourly_unavailable:"오프라인에서는 시간대별 비교를 사용할 수 없습니다.", what_means:"이 수치가 의미하는 것", guidance_subtitle:"오늘의 대기질에 따른 간단한 생활 팁:", trend:"최근 대기질 추세", download_png:"PNG 다운로드", why_use:"airwatch를 사용하는 이유", benefit_exercise:"운동해도 안전한지 확인", benefit_exercise_text:"야외 달리기나 산책이 적합한지 한눈에 확인하세요.", benefit_protect:"어린이와 민감한 사람 보호", benefit_protect_text:"어린이, 노약자, 천식 환자를 위한 명확한 안내를 제공합니다.", benefit_plan:"하루 일정 계획", benefit_plan_text:"가장 깨끗한 시간을 찾고 야외 활동을 계획하세요.", recent_readings:"최근 저장된 측정값", auto_refresh:"자동 새로고침 간격", off:"끔", last_hours:"최근 {n}시간" },
+      pt: { subtitle:"Verificação simples da qualidade do ar", language:"Idioma", city_question:"Qual cidade você está verificando?", chart_history:"Histórico do gráfico", alert_above:"Avisar quando o AQI estiver acima", check_air:"Verificar qualidade do ar", saved_cities:"⭐ Cidades salvas:", popular_cities:"Cidades populares:", offline_fallback:"Modo offline:", old_saved:"EXIBINDO DADOS ANTIGOS SALVOS", recorded_at:"registrado em", air_warning:"Aviso da qualidade do ar:", updated:"Atualizado:", save_city:"☆ Salvar cidade", saved:"★ Salva", aqi:"AQI US", best_time_title:"Melhor horário para sair hoje:", hourly_unavailable:"Comparação por hora indisponível offline.", what_means:"O que isso significa para você", guidance_subtitle:"Dicas simples conforme a qualidade do ar:", trend:"Tendência recente do ar", download_png:"Baixar PNG", why_use:"Por que usar o airwatch?", benefit_exercise:"Saber se é seguro exercitar", benefit_exercise_text:"Veja se correr ou caminhar ao ar livre é saudável.", benefit_protect:"Proteger crianças e pessoas sensíveis", benefit_protect_text:"Orientações claras para crianças, idosos e asmáticos.", benefit_plan:"Planeje seu dia", benefit_plan_text:"Encontre o horário mais limpo e acompanhe tendências.", recent_readings:"Leituras recentes salvas", auto_refresh:"Atualizar a cada", off:"Desligado", last_hours:"Últimas {n} horas" }
+    };
+
+    function applyLanguage(code) {
+      const dict = translations[code] || translations.en;
+      document.documentElement.lang = code;
+      document.documentElement.dir = code === "ar" ? "rtl" : "ltr";
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.dataset.i18n;
+        if (dict[key]) el.textContent = dict[key];
+      });
+      document.querySelectorAll("[data-i18n-template]").forEach((el) => {
+        const key = el.dataset.i18nTemplate;
+        if (dict[key]) el.textContent = dict[key].replace("{n}", el.dataset.hours || "");
+      });
+      document.querySelector("label[for='autoWatchToggle'] span").textContent = dict.auto_refresh;
+      document.querySelector("input[placeholder]").placeholder = code === "bn" ? "শহরের নাম লিখুন" : dict.city_question;
+      try { localStorage.setItem(LANGUAGE_KEY, code); } catch (_err) {}
+      updateSaveButtonState();
+    }
+
+    const cityThemes = {
+      seoul: { theme:"seoul", sky:"#f8b34b", accent:"#ef476f", haze:"#7dd3fc" },
+      tokyo: { theme:"tokyo", sky:"#6f7bf7", accent:"#ff7eb6", haze:"#f8c8dc" },
+      "new york": { theme:"new-york", sky:"#3a86ff", accent:"#ffd166", haze:"#94a3b8" },
+      london: { theme:"london", sky:"#64748b", accent:"#38bdf8", haze:"#cbd5e1" },
+      paris: { theme:"paris", sky:"#f5a9b8", accent:"#f472b6", haze:"#fde68a" },
+      dhaka: { theme:"dhaka", sky:"#22c55e", accent:"#0ea5e9", haze:"#86efac" },
+      madrid: { theme:"madrid", sky:"#fb923c", accent:"#ef4444", haze:"#fde68a" },
+      cairo: { theme:"cairo", sky:"#d97706", accent:"#facc15", haze:"#fde68a" },
+      berlin: { theme:"berlin", sky:"#64748b", accent:"#818cf8", haze:"#cbd5e1" },
+      delhi: { theme:"delhi", sky:"#f97316", accent:"#eab308", haze:"#fed7aa" }
+    };
+
+    function applyCityTheme(cityName) {
+      const normalized = (cityName || "").toLowerCase().trim();
+      const profile = Object.entries(cityThemes).find(([name]) => normalized.includes(name))?.[1]
+        || { theme:"default", sky:"#38bdf8", accent:"#6366f1", haze:"#bae6fd" };
+      document.body.dataset.cityTheme = profile.theme;
+      document.documentElement.style.setProperty("--city-sky", profile.sky);
+      document.documentElement.style.setProperty("--city-accent", profile.accent);
+      document.documentElement.style.setProperty("--city-haze", profile.haze);
+      const ambient = document.getElementById("ambientCity");
+      if (ambient) {
+        ambient.classList.remove("city-enter");
+        void ambient.offsetWidth;
+        ambient.classList.add("city-enter");
+      }
+    }
+
+    let watchTimer = null;
+
+    function loadFavorites() {
+      try {
+        const raw = localStorage.getItem(FAVORITES_KEY);
+        const parsed = JSON.parse(raw || "[]");
+        return Array.isArray(parsed) ? parsed.filter((c) => typeof c === "string" && c.trim()) : [];
+      } catch (_err) {
+        return [];
+      }
+    }
+
+    function saveFavorites(list) {
+      try {
+        localStorage.setItem(FAVORITES_KEY, JSON.stringify(list));
+      } catch (_err) {
+        // Ignore storage quota/privacy mode errors gracefully.
+      }
+    }
+
+    function currentCityName() {
+      if (saveFavoriteBtn && saveFavoriteBtn.dataset.city) {
+        return saveFavoriteBtn.dataset.city.trim();
+      }
+      return cityInput.value.trim();
+    }
+
+    function isFavorite(cityName, list) {
+      const target = cityName.toLowerCase();
+      return list.some((item) => item.toLowerCase() === target);
+    }
+
+    function updateSaveButtonState() {
+      if (!saveFavoriteBtn) return;
+      const city = currentCityName();
+      const favorites = loadFavorites();
+      const saved = city && isFavorite(city, favorites);
+      const code = languageSelect ? languageSelect.value : "en";
+      const dict = translations[code] || translations.en;
+      saveFavoriteBtn.textContent = saved ? dict.saved : dict.save_city;
+      saveFavoriteBtn.classList.toggle("is-saved", Boolean(saved));
+    }
+
+    function renderFavoriteChips() {
+      if (!favoritesRow || !favoriteChips) return;
+      const favorites = loadFavorites();
+      favoriteChips.innerHTML = "";
+
+      if (favorites.length === 0) {
+        favoritesRow.classList.add("hidden");
+        updateSaveButtonState();
+        return;
+      }
+
+      favoritesRow.classList.remove("hidden");
+      const activeCity = currentCityName().toLowerCase();
+      const hours = hoursSelect.value;
+      const alertVal = alertInput.value || "100";
+
+      for (const fav of favorites) {
+        const wrapper = document.createElement("span");
+        wrapper.className = "chip-group";
+
+        const link = document.createElement("a");
+        link.href = `/?city=${encodeURIComponent(fav)}&hours=${encodeURIComponent(hours)}&alert=${encodeURIComponent(alertVal)}`;
+        link.className = "chip" + (fav.toLowerCase() === activeCity ? " chip-active" : "");
+        link.textContent = fav;
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "chip-remove";
+        removeBtn.setAttribute("aria-label", `Remove ${fav} from saved cities`);
+        removeBtn.textContent = "×";
+        removeBtn.addEventListener("click", () => {
+          const next = loadFavorites().filter((item) => item.toLowerCase() !== fav.toLowerCase());
+          saveFavorites(next);
+          renderFavoriteChips();
+        });
+
+        wrapper.appendChild(link);
+        wrapper.appendChild(removeBtn);
+        favoriteChips.appendChild(wrapper);
+      }
+
+      updateSaveButtonState();
+    }
+
+    if (saveFavoriteBtn) {
+      saveFavoriteBtn.addEventListener("click", () => {
+        const city = currentCityName();
+        if (!city) return;
+        const favorites = loadFavorites();
+        if (isFavorite(city, favorites)) {
+          saveFavorites(favorites.filter((item) => item.toLowerCase() !== city.toLowerCase()));
+        } else {
+          saveFavorites([...favorites, city]);
+        }
+        renderFavoriteChips();
+      });
+    }
+
+    function renderGuidance(items) {
+      const grid = document.getElementById("guidanceGrid");
+      if (!grid || !Array.isArray(items)) return;
+      grid.innerHTML = "";
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.className = "guidance-item";
+
+        const status = document.createElement("span");
+        status.className = "guidance-status";
+        status.setAttribute("aria-hidden", "true");
+        status.textContent = item.status;
+
+        const copy = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "guidance-activity";
+        title.textContent = item.activity;
+
+        const desc = document.createElement("div");
+        desc.className = "guidance-summary";
+        desc.textContent = item.summary;
+
+        copy.appendChild(title);
+        copy.appendChild(desc);
+        card.appendChild(status);
+        card.appendChild(copy);
+        grid.appendChild(card);
+      }
+    }
+
+    function renderHistoryRows(rows) {
+      const tbody = document.getElementById("historyBody");
+      if (!tbody || !Array.isArray(rows)) return;
+      tbody.innerHTML = "";
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        const values = [
+          row.timestamp,
+          row.city,
+          Math.round(Number(row.aqi)),
+          Number(row.pm2_5).toFixed(1),
+          Number(row.pm10).toFixed(1),
+          row.level,
+        ];
+        values.forEach((val, idx) => {
+          const td = document.createElement("td");
+          if (idx === 2) {
+            const strong = document.createElement("strong");
+            strong.textContent = String(val);
+            td.appendChild(strong);
+          } else {
+            td.textContent = String(val);
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function pollAirQuality() {
+      const city = cityInput.value.trim();
+      if (!city) return;
+      const hours = hoursSelect.value;
+      const alertVal = alertInput.value || "100";
+
+      watchStatus.textContent = "Updating...";
+      try {
+        const url = `/api/air?city=${encodeURIComponent(city)}&hours=${encodeURIComponent(hours)}&alert=${encodeURIComponent(alertVal)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!res.ok) {
+          watchStatus.textContent = data.error || "Update failed";
+          return;
+        }
+
+        const hero = document.getElementById("statusHero");
+        if (hero) hero.style.setProperty("--band-color", data.band_color);
+        const heroEmoji = document.getElementById("heroEmoji");
+        if (heroEmoji) heroEmoji.textContent = data.emoji;
+        const heroLevel = document.getElementById("heroLevel");
+        if (heroLevel) heroLevel.textContent = data.level;
+        const heroCity = document.getElementById("heroCity");
+        if (heroCity) heroCity.textContent = `in ${data.display_name}`;
+        const heroSentence = document.getElementById("heroSentence");
+        if (heroSentence) heroSentence.textContent = data.banner_text;
+
+        const cityTitle = document.getElementById("cityTitle");
+        if (cityTitle) cityTitle.textContent = data.display_name;
+        const readingTime = document.getElementById("readingTime");
+        if (readingTime) readingTime.textContent = data.friendly_time || data.timestamp;
+        const aqiValue = document.getElementById("aqiValue");
+        if (aqiValue) aqiValue.textContent = data.aqi;
+        const pm25Value = document.getElementById("pm25Value");
+        if (pm25Value) pm25Value.textContent = data.pm2_5;
+        const pm10Value = document.getElementById("pm10Value");
+        if (pm10Value) pm10Value.textContent = data.pm10;
+
+        if (saveFavoriteBtn) {
+          saveFavoriteBtn.dataset.city = data.city;
+          updateSaveButtonState();
+        }
+
+        const bestTimeText = document.getElementById("bestTimeText");
+        if (bestTimeText) {
+          bestTimeText.textContent = data.best_time
+            ? data.best_time.text
+            : "Hourly comparison is unavailable while offline.";
+        }
+
+        renderGuidance(data.guidance);
+
+        const offlineBanner = document.getElementById("offlineBanner");
+        if (offlineBanner) {
+          offlineBanner.classList.toggle("hidden", !data.is_cached);
+        }
+
+        const alertBanner = document.getElementById("alertBanner");
+        const alertText = document.getElementById("alertText");
+        if (alertBanner && alertText) {
+          alertBanner.classList.toggle("hidden", !data.alert_triggered);
+          alertText.textContent = `${data.display_name} AQI is ${data.aqi}, which is above your warning level of ${alertVal}!`;
+        }
+
+        const chartImg = document.getElementById("trendChart");
+        if (chartImg) {
+          chartImg.src = `/chart.png?city=${encodeURIComponent(data.city)}&hours=${encodeURIComponent(hours)}&t=${Date.now()}`;
+        }
+
+        renderHistoryRows(data.history);
+        watchStatus.textContent = `Refreshed ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      } catch (_err) {
+        watchStatus.textContent = "Offline";
+      }
+    }
+
+    function resetWatchTimer() {
+      if (watchTimer) {
+        clearInterval(watchTimer);
+        watchTimer = null;
+      }
+      if (autoToggle.checked) {
+        const ms = Number(watchSeconds.value) * 1000;
+        watchStatus.textContent = "Active";
+        watchTimer = setInterval(pollAirQuality, ms);
+      } else {
+        watchStatus.textContent = "Off";
+      }
+    }
+
+    autoToggle.addEventListener("change", resetWatchTimer);
+    watchSeconds.addEventListener("change", resetWatchTimer);
+    languageSelect.addEventListener("change", (e) => {
+      const lang = e.target.value;
+      applyLanguage(lang);
+      renderFavoriteChips();
+      const city = currentCityName();
+      applyCityTheme(city);
+    });
+    cityInput.addEventListener("input", () => applyCityTheme(cityInput.value));
+    cityInput.addEventListener("change", () => applyCityTheme(cityInput.value));
+
+    const savedLanguage = (() => {
+      try { return localStorage.getItem(LANGUAGE_KEY) || "en"; } catch (_err) { return "en"; }
+    })();
+    languageSelect.value = savedLanguage;
+    applyLanguage(savedLanguage);
+    applyCityTheme(currentCityName());
+    renderFavoriteChips();
+  </script>
+</body>
+</html>
