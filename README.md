@@ -1,6 +1,6 @@
 # airwatch — Air Quality Dashboard
 
-`airwatch` is a beginner-friendly Python command-line dashboard for checking real-time air quality, monitoring pollution spikes with alerts, and plotting recent AQI and PM2.5 trends. It uses the free [Open-Meteo Geocoding and Air Quality APIs](https://open-meteo.com/) with no API key required.
+`airwatch` is a beginner-friendly Python command-line dashboard and web dashboard for checking real-time air quality, monitoring pollution spikes with alerts, and plotting recent AQI and PM2.5 trends. It uses the free [Open-Meteo Geocoding and Air Quality APIs](https://open-meteo.com/) with no API key required.
 
 ---
 
@@ -144,8 +144,47 @@ Then open `http://localhost:8080` in your browser to search cities, view trend c
 
 ---
 
-## Team Members
+---
 
-- Name: ____________________ | Role: ____________________
-- Name: ____________________ | Role: ____________________
-- Name: ____________________ | Role: ____________________
+## Runtime environment
+
+- Python 3.10 or newer
+- No database is used. Readings are saved in `history.csv` and settings in `config.json`.
+
+## How to run each demo situation
+
+**1. Normal run and result verification**
+
+```bash
+python web.py
+```
+
+Open http://localhost:8080, type `Dhaka` and click **Check Air Quality**. The AQI, level, advice and charts appear, and a new row is added to "Recent Saved Readings" and to `history.csv`. The same check in the terminal:
+
+```bash
+python airwatch.py now "Dhaka"
+```
+
+**2. Invalid input**
+
+```bash
+python airwatch.py now "Dhakaa"
+```
+
+A friendly "City not found" message is shown and the program does not crash. In the web app, typing a wrong city shows the same kind of message.
+
+**3. Interruption during execution**
+
+```bash
+python airwatch.py watch "Dhaka" --interval 1 --alert 100
+```
+
+Wait for one or two readings, then press `Ctrl + C`. The program stops cleanly, saves the readings to `history.csv` and prints a session summary.
+
+## Demo video
+
+https://drive.google.com/drive/folders/1uoR087WUNwSZuTp-WZgOza63wL_fjeh1
+
+## Team member
+RABBY FOZLE (202616323)
+
